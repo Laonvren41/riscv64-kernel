@@ -1,0 +1,31 @@
+# Rust build artifacts
+target/
+**/*.o
+**/*.a
+**/*.so
+*.dSYM
+
+# Cargo lock (for libraries)
+**/Cargo.lock
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Kernel binaries
+*.bin
+*.elf
+*.img
+
+# Bootloader (needs to be downloaded separately)
+bootloader/
+
+# User program build
+user/target/

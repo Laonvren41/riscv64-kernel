@@ -1,0 +1,49 @@
+[package]
+name = "user-apps"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# User-space library (linked with applications)
+user-lib = { path = "lib" }
+
+[[bin]]
+name = "initproc"
+path = "src/bin/initproc.rs"
+
+[[bin]]
+name = "sh"
+path = "src/bin/sh.rs"
+
+[[bin]]
+name = "hello"
+path = "src/bin/hello.rs"
+
+[[bin]]
+name = "cat"
+path = "src/bin/cat.rs"
+
+[[bin]]
+name = "ls"
+path = "src/bin/ls.rs"
+
+[[bin]]
+name = "forktest"
+path = "src/bin/forktest.rs"
+
+[[bin]]
+name = "pipetest"
+path = "src/bin/pipetest.rs"
+
+[[bin]]
+name = "threadtest"
+path = "src/bin/threadtest.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+debug = true
+
+[profile.dev]
+opt-level = 0
+debug = true
