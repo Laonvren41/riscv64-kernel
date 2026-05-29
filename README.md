@@ -6,7 +6,7 @@
 
 [![RISC-V](https://img.shields.io/badge/arch-RISC--V64-blue)](https://riscv.org/)
 [![Rust](https://img.shields.io/badge/lang-Rust-orange)](https://www.rust-lang.org/)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License](https://img.shields.io/badge/license-BSD%202--Clause-green)](LICENSE)
 
 ## 📋 系统架构
 
@@ -223,7 +223,15 @@ riscv64-kernel/
 
 ## 📝 许可证
 
-MIT License
+BSD 2-Clause License — 详见 [LICENSE](LICENSE) 文件
+
+## 🤖 AI 工具声明
+
+本项目在开发过程中使用了 **Claude Code (Anthropic)** / **DeepSeek-V4** 等 AI 工具辅助代码框架生成、文档编写和代码审查。详见 [DESIGN.md](DESIGN.md) 第9节。
+
+## 📎 参考与致谢
+
+本项目参考了 [rCore-Tutorial-v3](https://github.com/rcore-os/rCore-Tutorial-v3)（清华大学）的架构设计和实现思路，在此基础上进行了大量改进和扩展。详见 [DESIGN.md](DESIGN.md) 第10节。
 
 ## 👥 贡献者
 
