@@ -3,74 +3,41 @@
 
 use user_lib::*;
 
-/// Test for pipe() IPC
+// 测试管道
 #[no_mangle]
 fn main() -> i32 {
-    println("pipetest: Testing pipe IPC...");
+    println("testing pipe...");
 
-    let mut pipe_fds: [u32; 2] = [0; 2];
-    let ret = pipe(&mut pipe_fds);
-    if ret < 0 {
-        println("pipetest: pipe() failed!");
-        return -1;
+    let mut fds: [u32; 2] = [0; 2];
+    if pipe(&mut fds) < 0 {
+        println("pipe failed!"); return -1;
     }
 
-    let read_fd = pipe_fds[0] as usize;
-    let write_fd = pipe_fds[1] as usize;
+    let rfd = fds[0] as usize;
+    let wfd = fds[1] as usize;
 
     let pid = fork();
     if pid == 0 {
-        // Child: reader
-        close(write_fd);
-
+        // 子进程读
+        close(wfd);
         let mut buf: [u8; 64] = [0; 64];
-        let n = read(read_fd, &mut buf);
+        let n = read(rfd, &mut buf);
         if n > 0 {
-            print("  Child received: ");
+            print("  child got: ");
             write(1, &buf[..n as usize]);
             println("");
         }
-        close(read_fd);
-        println("  Child exiting");
+        close(rfd);
         exit(0);
     } else if pid > 0 {
-        // Parent: writer
-        close(read_fd);
-
-        let msg = b"Hello from parent!";
-        let n = write(write_fd, msg);
-        print("  Parent wrote ");
-        print_num(n as usize);
-        println(" bytes");
-
-        close(write_fd);
-
-        // Wait for child
-        let mut status: i32 = 0;
-        waitpid(pid as i32, &mut status);
-        println("  Child finished");
+        // 父进程写
+        close(rfd);
+        let msg = b"hello from parent!";
+        write(wfd, msg);
+        close(wfd);
+        let mut s: i32 = 0;
+        waitpid(pid as i32, &mut s);
+        println("pipe test done");
     }
-
-    println("pipetest: Complete!");
     0
-}
-
-fn print_num(n: usize) {
-    let mut buf: [u8; 10] = [0; 10];
-    let mut i = 0;
-    let mut n = n;
-    if n == 0 { buf[0] = b'0'; i = 1; }
-    while n > 0 && i < 10 {
-        buf[i] = b'0' + (n % 10) as u8;
-        n /= 10;
-        i += 1;
-    }
-    let mut j = 0;
-    let mut k = i.saturating_sub(1);
-    while j < k {
-        buf.swap(j, k);
-        j += 1;
-        k -= 1;
-    }
-    write(1, &buf[..i]);
 }

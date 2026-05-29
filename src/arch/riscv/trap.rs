@@ -1,11 +1,4 @@
-//! Trap handling (interrupts + exceptions) for RISC-V 64-bit
-//!
-//! Handles:
-//! - Supervisor timer interrupts (timer ticks for scheduling)
-//! - External interrupts (UART, disk, etc.)
-//! - System calls (ecall from user mode)
-//! - Page faults
-//! - Illegal instructions
+// trap处理, 参考了rCore-Tutorial-v3的实现
 
 use crate::arch::riscv::context::TrapContext;
 use crate::arch::riscv::syscall;
@@ -14,158 +7,72 @@ use crate::mm;
 use crate::task;
 use riscv::register::*;
 
-/// Trap handler entry point (called from trap_vector assembly)
 #[no_mangle]
 pub extern "C" fn trap_handler(trap_ctx: &mut TrapContext) -> &mut TrapContext {
     let scause = scause::read();
 
     match scause.cause() {
-        // System call from user mode
+        // 系统调用
         Trap::Exception(Exception::UserEnvCall) => {
-            // Advance to next instruction
             trap_ctx.sepc += 4;
-            // Handle system call
             syscall::syscall(trap_ctx);
         }
-
-        // System call from supervisor mode (used during boot)
-        Trap::Exception(Exception::SupervisorEnvCall) => {
-            trap_ctx.sepc += 4;
-            warn!("[trap] Supervisor environment call");
-        }
-
-        // Timer interrupt
+        // 时钟中断
         Trap::Interrupt(Interrupt::SupervisorTimer) => {
-            // Advance timer
-            crate::arch::riscv::set_next_timer();
-            // Schedule next task
+            set_next_timer();
             task::schedule();
         }
-
-        // External interrupt (UART, disk, etc.)
+        // 外部中断
         Trap::Interrupt(Interrupt::SupervisorExternal) => {
             crate::driver::plic::handle_external_interrupt();
         }
-
-        // Page fault (instruction)
-        Trap::Exception(Exception::InstructionPageFault) => {
-            let stval = stval::read();
-            error!(
-                "[trap] Instruction page fault at 0x{:x}, addr 0x{:x}",
-                trap_ctx.sepc, stval
-            );
-            handle_page_fault(trap_ctx, stval, true);
-        }
-
-        // Page fault (load)
-        Trap::Exception(Exception::LoadPageFault) => {
-            let stval = stval::read();
-            warn!(
-                "[trap] Load page fault at 0x{:x}, addr 0x{:x}",
-                trap_ctx.sepc, stval
-            );
-            handle_page_fault(trap_ctx, stval, false);
-        }
-
-        // Page fault (store)
+        // 页面错误
+        Trap::Exception(Exception::InstructionPageFault) |
+        Trap::Exception(Exception::LoadPageFault) |
         Trap::Exception(Exception::StorePageFault) => {
             let stval = stval::read();
-            warn!(
-                "[trap] Store page fault at 0x{:x}, addr 0x{:x}",
-                trap_ctx.sepc, stval
-            );
-            handle_page_fault(trap_ctx, stval, false);
-        }
-
-        // Illegal instruction
-        Trap::Exception(Exception::IllegalInstruction) => {
-            error!(
-                "[trap] Illegal instruction at 0x{:x}, stval=0x{:x}",
-                trap_ctx.sepc,
-                stval::read()
-            );
+            error!("page fault at 0x{:x}", stval);
+            // 尝试扩展栈
+            let cur = task::current_process();
+            if let Some(p) = cur {
+                let p = p.lock();
+                if stval >= p.ustack_bottom().saturating_sub(config::PAGE_SIZE)
+                    && stval < p.ustack_bottom() {
+                    drop(p);
+                    if mm::extend_stack(stval).is_err() {
+                        task::exit_current(-1);
+                    }
+                    return trap_ctx;
+                }
+            }
             task::exit_current(-1);
         }
-
-        // Breakpoint (used for debugging)
-        Trap::Exception(Exception::Breakpoint) => {
-            info!("[trap] Breakpoint at 0x{:x}", trap_ctx.sepc);
-            trap_ctx.sepc += 2; // Skip c.ebreak (2 bytes)
+        // 非法指令
+        Trap::Exception(Exception::IllegalInstruction) => {
+            error!("illegal instruction at 0x{:x}", trap_ctx.sepc);
+            task::exit_current(-1);
         }
-
-        // Other trap - kill current process
         _ => {
-            error!(
-                "[trap] Unhandled trap: {:?}, sepc=0x{:x}, stval=0x{:x}",
-                scause.cause(),
-                trap_ctx.sepc,
-                stval::read()
-            );
+            error!("unhandled trap: {:?}", scause.cause());
             task::exit_current(-1);
         }
     }
-
     trap_ctx
 }
 
-/// Handle page faults - try to resolve or kill the process
-fn handle_page_fault(trap_ctx: &mut TrapContext, fault_addr: usize, is_instruction: bool) {
-    // Check if the fault address is valid
-    if fault_addr == 0 {
-        error!("[trap] Null pointer access in process {}", task::current_pid());
-        task::exit_current(-1);
-        return;
-    }
-
-    // Try to handle stack growth
-    if let Some(current) = task::current_process() {
-        let ustack_bottom = current.ustack_bottom();
-        let ustack_top = current.ustack_top();
-
-        // If fault is just below current stack, grow the stack
-        if fault_addr >= ustack_bottom.saturating_sub(config::PAGE_SIZE)
-            && fault_addr < ustack_bottom
-        {
-            if let Err(e) = mm::extend_stack(fault_addr) {
-                error!("[trap] Failed to grow stack: {:?}", e);
-                task::exit_current(-1);
-            }
-            return;
-        }
-    }
-
-    error!(
-        "[trap] Unresolvable page fault: addr=0x{:x}, instruction={}",
-        fault_addr, is_instruction
-    );
-    task::exit_current(-1);
-}
-
-/// Trap vector (assembly entry point for all traps)
-#[no_mangle]
-pub unsafe extern "C" fn trap_vector() {
-    // This is set as stvec
-    // The assembly is generated by the compiler from this naked function
-}
-
-// Global assembly for the trap vector entry
+// 陷阱入口汇编
 core::arch::global_asm!(
     r#"
     .section .text.trap
     .align 4
     .globl trap_vector
 trap_vector:
-    # Save all registers to kernel stack
-    # Swap sp (user) with sscratch (kernel stack for this CPU)
+    # 切换到内核栈
     csrrw   sp, sscratch, sp
-    # Now sp = kernel stack pointer
+    # 分配TrapContext空间
+    addi    sp, sp, -{sz}
 
-    # Allocate space for TrapContext (37 * 8 = 296 bytes)
-    addi    sp, sp, -{trap_ctx_size}
-
-    # Save general purpose registers x1-x31
     sd      x1, 8(sp)
-    # x2 (sp) will be restored from sscratch
     sd      x3, 24(sp)
     sd      x4, 32(sp)
     sd      x5, 40(sp)
@@ -196,43 +103,23 @@ trap_vector:
     sd      x30, 240(sp)
     sd      x31, 248(sp)
 
-    # Save sstatus, sepc, scause, stval
     csrr    t0, sstatus
     csrr    t1, sepc
-    csrr    t2, scause
-    csrr    t3, stval
-    sd      t0, 256(sp)  # sstatus offset
-    sd      t1, 264(sp)  # sepc offset
-    sd      t2, 272(sp)  # scause offset
-    sd      t3, 280(sp)  # stval offset
+    sd      t0, 256(sp)
+    sd      t1, 264(sp)
 
-    # Read saved user sp from sscratch
     csrr    t0, sscratch
-    sd      t0, 16(sp)   # x2 (sp) offset
+    sd      t0, 16(sp)   # 用户sp
 
-    # Save kernel_satp and kernel_sp
-    la      t0, kernel_satp_val
-    ld      t0, 0(t0)
-    sd      t0, 288(sp)  # kernel_satp offset
-    la      t0, trap_vector  # use trap_vector as trap_handler address
-    sd      t0, 296(sp)  # trap_handler offset
-
-    # Set argument: pointer to TrapContext on stack
     mv      a0, sp
-    # Call trap_handler
     call    trap_handler
-    # trap_handler returns the TrapContext pointer
 
-    # Restore registers from TrapContext
-    # Restore sstatus, sepc
     ld      t0, 256(sp)
     ld      t1, 264(sp)
     csrw    sstatus, t0
     csrw    sepc, t1
 
-    # Restore general purpose registers
     ld      x1, 8(sp)
-    # x2 restored at end
     ld      x3, 24(sp)
     ld      x4, 32(sp)
     ld      x5, 40(sp)
@@ -244,39 +131,34 @@ trap_vector:
     ld      x11, 88(sp)
     ld      x12, 96(sp)
     ld      x13, 104(sp)
-    ld      x14, 120(sp)
-    ld      x15, 128(sp)
-    ld      x16, 136(sp)
-    ld      x17, 144(sp)
-    ld      x18, 152(sp)
-    ld      x19, 160(sp)
-    ld      x20, 168(sp)
-    ld      x21, 176(sp)
-    ld      x22, 184(sp)
-    ld      x23, 192(sp)
-    ld      x24, 200(sp)
-    ld      x25, 208(sp)
-    ld      x26, 216(sp)
-    ld      x27, 224(sp)
-    ld      x28, 232(sp)
-    ld      x29, 240(sp)
-    ld      x30, 248(sp)
-    ld      x31, 256(sp)
+    ld      x14, 112(sp)
+    ld      x15, 120(sp)
+    ld      x16, 128(sp)
+    ld      x17, 136(sp)
+    ld      x18, 144(sp)
+    ld      x19, 152(sp)
+    ld      x20, 160(sp)
+    ld      x21, 168(sp)
+    ld      x22, 176(sp)
+    ld      x23, 184(sp)
+    ld      x24, 192(sp)
+    ld      x25, 200(sp)
+    ld      x26, 208(sp)
+    ld      x27, 216(sp)
+    ld      x28, 224(sp)
+    ld      x29, 232(sp)
+    ld      x30, 240(sp)
+    ld      x31, 248(sp)
 
-    # Restore sp (user sp to sscratch, kernel sp to sp)
-    ld      t0, 16(sp)   # saved user sp
+    ld      t0, 16(sp)
     csrw    sscratch, t0
-    addi    sp, sp, {trap_ctx_size}
-
+    addi    sp, sp, {sz}
     sret
 "#,
-    trap_ctx_size = const core::mem::size_of::<TrapContext>(),
+    sz = const core::mem::size_of::<TrapContext>(),
 );
 
-/// Set the next timer interrupt
 pub fn set_next_timer() {
-    use crate::sbi;
     let time = riscv::register::time::read64();
-    let ticks_per_slice = config::TICKS_PER_SLICE as u64;
-    sbi::set_timer(time + ticks_per_slice);
+    crate::sbi::set_timer(time + config::TICKS_PER_SLICE as u64);
 }

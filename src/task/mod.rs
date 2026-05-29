@@ -1,11 +1,4 @@
-//! Process and task management subsystem
-//!
-//! Provides:
-//! - Process abstraction (PID, memory space, file descriptors)
-//! - Thread support (multiple threads per process)
-//! - Preemptive round-robin scheduler
-//! - Process lifecycle: fork, exec, exit, waitpid
-//! - Inter-process communication: signals
+// 进程和任务管理
 
 pub mod process;
 pub mod scheduler;
@@ -15,7 +8,6 @@ pub mod switch;
 use crate::arch::riscv::context::TaskContext;
 use crate::config;
 use crate::fs;
-use crate::mm;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -24,29 +16,17 @@ use process::Process;
 use scheduler::Scheduler;
 use spin::Mutex;
 
-/// Process ID type
 pub type Pid = usize;
-
-/// File descriptor type
 pub type Fd = usize;
 
-/// Signal number type
-pub type Signal = i32;
-
-/// Global process table and scheduler
 lazy_static! {
     static ref PROCESS_MANAGER: Mutex<ProcessManager> = Mutex::new(ProcessManager::new());
 }
 
-/// The global process manager
 struct ProcessManager {
-    /// Map from PID to process
     processes: BTreeMap<Pid, Arc<Mutex<Process>>>,
-    /// Current process ID
     current_pid: Pid,
-    /// Next PID counter
     next_pid: Pid,
-    /// Process scheduler
     scheduler: Scheduler,
 }
 
@@ -71,6 +51,7 @@ impl ProcessManager {
         let mut proc = process;
         proc.pid = pid;
         self.processes.insert(pid, Arc::new(Mutex::new(proc)));
+        self.scheduler.enqueue(pid);
         pid
     }
 
@@ -87,249 +68,137 @@ impl ProcessManager {
     }
 }
 
-/// Initialize the task subsystem
 pub fn init() {
-    info!("[task] Initializing task subsystem...");
-
-    // Initialize with the idle process
+    info!("task init...");
     let mut pm = PROCESS_MANAGER.lock();
     let idle = Process::new_idle();
     pm.add_process(idle);
     pm.current_pid = 1;
-
-    info!("[task] Task subsystem initialized");
+    info!("task init done");
 }
 
-/// Run the first user process (init process)
-pub fn run_first_task() ! {
-    info!("[task] Starting first task (init)");
-
-    // Create the init process
+pub fn run_first_task() -> ! {
+    info!("starting first task");
     let init_proc = Process::new_kernel_thread(init_task_entry, "init".to_string());
     let pid = PROCESS_MANAGER.lock().add_process(init_proc);
-
-    // Switch to the init process
     switch::switch_to(pid);
-
-    // Should never reach here
-    unreachable!("run_first_task returned!");
+    unreachable!()
 }
 
-/// Init process entry - spawns the first user shell
+// init进程, 启动shell
 fn init_task_entry() {
-    info!("[init] Init process started");
-
-    // Create user shell process
-    match fork() {
-        0 => {
-            // Child: execute the shell
-            let shell_path = b"/bin/sh\0";
-            exec(shell_path.as_ptr());
-            panic!("[init] exec /bin/sh failed!");
+    info!("init started");
+    loop {
+        let pid = fork();
+        if pid == 0 {
+            // 子进程执行shell
+            let path = b"/bin/sh\0";
+            exec(path.as_ptr());
+            panic!("exec sh failed!");
         }
-        pid => {
-            // Parent: wait for shell to exit
-            loop {
-                let mut status: i32 = 0;
-                if waitpid(pid as i32, &mut status as *mut i32, 0) > 0 {
-                    info!("[init] Shell exited with status {}", status);
-                    // Restart shell
-                    match fork() {
-                        0 => {
-                            let shell_path = b"/bin/sh\0";
-                            exec(shell_path.as_ptr());
-                            panic!("[init] exec /bin/sh failed!");
-                        }
-                        _ => continue,
-                    }
-                }
-            }
-        }
+        // 父进程等待
+        let mut s: i32 = 0;
+        waitpid(pid as i32, &mut s as *mut i32, 0);
     }
 }
 
-// ─── Public API ───
+// ---- 公开接口 ----
 
-/// Fork the current process
 pub fn fork() -> isize {
     let pm = PROCESS_MANAGER.lock();
-    let current = match pm.current_process() {
+    let cur = match pm.current_process() {
         Some(p) => p,
         None => return -1,
     };
-
-    let current = current.lock();
-    let child = match current.fork() {
+    let cur = cur.lock();
+    let child = match cur.fork() {
         Some(c) => c,
         None => return -1,
     };
-
-    drop(current);
+    drop(cur);
     let child_pid = PROCESS_MANAGER.lock().add_process(child);
-
-    // Return 0 to child, child's PID to parent
-    let current_pid = PROCESS_MANAGER.lock().current_pid;
-    if current_pid == child_pid {
-        0
-    } else {
-        child_pid as isize
-    }
+    // fork返回: 子进程返回0, 父进程返回子进程pid
+    if PROCESS_MANAGER.lock().current_pid == child_pid { 0 } else { child_pid as isize }
 }
 
-/// Execute a new program
 pub fn exec(path: *const u8) -> isize {
-    // Read path string from user space
-    let path_str = match read_user_string(path) {
-        Some(s) => s,
-        None => return -1,
-    };
-
-    info!("[task] exec: {}", path_str);
-
+    let s = match read_user_str(path) { Some(s) => s, None => return -1 };
+    info!("exec: {}", s);
     let pm = PROCESS_MANAGER.lock();
-    let current = match pm.current_process() {
-        Some(p) => p,
-        None => return -1,
-    };
-
-    let mut current = current.lock();
-    match current.exec(&path_str) {
-        Ok(()) => 0,
-        Err(_) => -1,
-    }
+    let cur = match pm.current_process() { Some(p) => p, None => return -1 };
+    let mut cur = cur.lock();
+    cur.exec(&s).map(|_| 0).unwrap_or(-1)
 }
 
-/// Exit the current process
-pub fn exit(exit_code: i32) -> ! {
+pub fn exit(code: i32) -> ! {
     let pid = PROCESS_MANAGER.lock().current_pid;
-    info!("[task] Process {} exiting with code {}", pid, exit_code);
-
+    info!("pid {} exit {}", pid, code);
     let pm = PROCESS_MANAGER.lock();
-    if let Some(proc) = pm.current_process() {
-        let mut proc = proc.lock();
-        proc.exit(exit_code);
+    if let Some(p) = pm.current_process() {
+        p.lock().exit(code);
     }
-
-    // Switch to next task
     schedule();
-
-    unreachable!("exit: schedule returned!");
+    unreachable!()
 }
 
-/// Exit the current process (from trap handler context)
-pub fn exit_current(exit_code: i32) -> ! {
-    exit(exit_code);
-}
+pub fn exit_current(code: i32) -> ! { exit(code); }
 
-/// Wait for a child process to exit
 pub fn waitpid(pid: i32, status: *mut i32, options: usize) -> isize {
     let pm = PROCESS_MANAGER.lock();
-    let current_pid = pm.current_pid;
-
-    if let Some(proc) = pm.get_process(current_pid) {
-        let mut proc = proc.lock();
-        proc.wait_child(pid, status, options)
-    } else {
-        -1
-    }
+    let cur_pid = pm.current_pid;
+    if let Some(p) = pm.get_process(cur_pid) {
+        p.lock().wait_child(pid, status, options)
+    } else { -1 }
 }
 
-/// Yield the CPU to the scheduler
-pub fn yield_curr() {
-    schedule();
-}
+pub fn yield_curr() { schedule(); }
 
-/// Get the current process ID
-pub fn current_pid() -> Pid {
-    PROCESS_MANAGER.lock().current_pid
-}
+pub fn current_pid() -> Pid { PROCESS_MANAGER.lock().current_pid }
 
-/// Get the current process
 pub fn current_process() -> Option<Arc<Mutex<Process>>> {
     PROCESS_MANAGER.lock().current_process()
 }
 
-/// Sleep current task for N milliseconds
-pub fn sleep(_ms: usize) {
-    // Block current task and schedule next
-    let pid = PROCESS_MANAGER.lock().current_pid;
-    // Mark as sleeping
-    schedule();
-}
+pub fn sleep(_ms: usize) { schedule(); }
 
-/// Grow the process heap (sbrk)
-pub fn sbrk(increment: i32) -> isize {
+pub fn sbrk(inc: i32) -> isize {
     let pm = PROCESS_MANAGER.lock();
-    if let Some(proc) = pm.current_process() {
-        let mut proc = proc.lock();
-        proc.sbrk(increment)
-    } else {
-        -1
-    }
+    if let Some(p) = pm.current_process() { p.lock().sbrk(inc) } else { -1 }
 }
 
-/// Create a new thread
 pub fn thread_create(entry: usize, arg: usize) -> isize {
     let pm = PROCESS_MANAGER.lock();
-    if let Some(proc) = pm.current_process() {
-        let mut proc = proc.lock();
-        proc.create_thread(entry, arg)
-    } else {
-        -1
-    }
+    if let Some(p) = pm.current_process() { p.lock().create_thread(entry, arg) } else { -1 }
 }
 
-/// Schedule the next runnable task
 pub fn schedule() {
-    let next_pid = PROCESS_MANAGER.lock().scheduler.next_task();
-    if let Some(pid) = next_pid {
+    let next = PROCESS_MANAGER.lock().scheduler.next_task();
+    if let Some(pid) = next {
         switch::switch_to(pid);
     }
 }
 
-// ─── Signal API ───
-
-/// Register a signal handler
 pub fn signal(signum: usize, handler: usize) -> isize {
     let pm = PROCESS_MANAGER.lock();
-    if let Some(proc) = pm.current_process() {
-        let mut proc = proc.lock();
-        proc.register_signal(signum, handler);
-        0
-    } else {
-        -1
-    }
+    if let Some(p) = pm.current_process() { p.lock().register_signal(signum, handler); 0 } else { -1 }
 }
 
-/// Send a signal to a process
 pub fn kill(pid: usize, signum: usize) -> isize {
-    if let Some(proc) = PROCESS_MANAGER.lock().get_process(pid) {
-        let mut proc = proc.lock();
-        proc.send_signal(signum);
-        0
-    } else {
-        -1
-    }
+    if let Some(p) = PROCESS_MANAGER.lock().get_process(pid) {
+        p.lock().send_signal(signum); 0
+    } else { -1 }
 }
 
-// ─── Utility ───
-
-/// Read a null-terminated string from user space
-fn read_user_string(ptr: *const u8) -> Option<alloc::string::String> {
-    if ptr.is_null() {
-        return None;
-    }
-
-    let mut bytes = Vec::new();
+// 从用户空间读字符串
+fn read_user_str(ptr: *const u8) -> Option<alloc::string::String> {
+    if ptr.is_null() { return None; }
+    let mut v = Vec::new();
     for i in 0..config::MAX_PATH_LEN {
         unsafe {
-            let byte = ptr.add(i).read_volatile();
-            if byte == 0 {
-                break;
-            }
-            bytes.push(byte);
+            let b = ptr.add(i).read_volatile();
+            if b == 0 { break; }
+            v.push(b);
         }
     }
-
-    alloc::string::String::from_utf8(bytes).ok()
+    alloc::string::String::from_utf8(v).ok()
 }
