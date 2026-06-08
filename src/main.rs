@@ -16,7 +16,6 @@ mod sbi;
 mod mm;
 mod task;
 mod fs;
-mod sync;
 mod driver;
 
 mod arch;
