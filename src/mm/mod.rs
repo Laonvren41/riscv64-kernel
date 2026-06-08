@@ -29,6 +29,7 @@ impl MemPerms {
 
 // mmap/munmap
 pub fn mmap(start: usize, len: usize, prot: usize, _flags: usize, _fd: usize, _offset: usize) -> isize {
+    if len == 0 { return -1; }
     let pages = (len + config::PAGE_SIZE - 1) / config::PAGE_SIZE;
     let mut frames = Vec::new();
     for _ in 0..pages {
