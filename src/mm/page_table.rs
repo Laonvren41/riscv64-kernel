@@ -130,6 +130,11 @@ pub fn init_kernel_page_table(pt: PageTable) {
     *KERNEL_PAGE_TABLE.lock() = Some(pt);
 }
 
+// 检查地址是否已映射
+pub fn is_mapped(pt: &PageTable, vaddr: usize) -> bool {
+    pt.translate(vaddr).is_some()
+}
+
 pub fn activate(pt: &PageTable) {
     unsafe {
         riscv::register::satp::write(pt.satp());
