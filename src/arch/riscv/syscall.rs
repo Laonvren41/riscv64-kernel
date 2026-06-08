@@ -6,6 +6,8 @@ use crate::task;
 
 pub fn syscall(trap_ctx: &mut TrapContext) {
     let id = trap_ctx.x(17);
+    let pid = crate::task::current_pid();
+    trace!("syscall #{} from pid {}", id, pid);
     let a = [
         trap_ctx.x(10), trap_ctx.x(11), trap_ctx.x(12),
         trap_ctx.x(13), trap_ctx.x(14), trap_ctx.x(15),
