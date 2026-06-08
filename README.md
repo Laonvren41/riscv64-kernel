@@ -1,50 +1,45 @@
-# riscv64-kernel
+# riscv64-kernel — RISC-V 64位操作系统内核
 
-基于RISC-V 64的操作系统内核，参加全国大学生计算机系统能力大赛OS内核实现赛道。
+全国大学生计算机系统能力大赛 · OS内核实现赛道 参赛作品
 
-## 功能
+## 功能特性
 
-- Sv39分页虚拟内存
-- 进程管理(fork/exec/waitpid)
-- 简单的文件系统(ramfs)
-- 管道IPC
-- UART串口驱动
+- Sv39虚拟内存管理（三级页表 + buddy帧分配）
+- 进程管理：fork/exec/waitpid，Round-Robin调度
+- 文件系统：VFS + ramfs + 管道IPC
 - 30+系统调用
+- UART串口驱动
+- 5个用户态测试程序
 
-## 运行
+## 快速开始
 
-需要Rust nightly和QEMU。
+### 环境
+- Rust nightly, riscv64gc-unknown-none-elf target
+- QEMU 7.0+ (qemu-system-riscv64)
 
+### 编译运行
 ```bash
-# 安装RISC-V目标
-rustup target add riscv64gc-unknown-none-elf
-
-# 编译
-make user   # 用户程序
-make kernel # 内核
-
-# QEMU运行
-make run
+cargo build --target riscv64gc-unknown-none-elf --release
+qemu-system-riscv64 -machine virt -nographic \
+  -kernel target/riscv64gc-unknown-none-elf/release/riscv64-kernel
 ```
 
-## 结构
-
+## 项目结构
 ```
 src/
-├── main.rs
-├── arch/riscv/    # 架构相关(boot.S, trap, switch)
-├── mm/            # 内存管理
-├── task/          # 进程管理
-├── fs/            # 文件系统
-├── sync/          # 锁
-└── driver/        # 驱动
-user/              # 用户程序
+├── main.rs              # 内核入口
+├── arch/riscv/          # 架构相关(启动/陷阱/上下文切换)
+├── mm/                  # 内存管理(页表/帧分配/堆)
+├── task/                # 进程管理(PCB/调度/信号)
+├── fs/                  # 文件系统(VFS/ramfs/管道)
+└── driver/              # 设备驱动(UART)
+user/src/bin/            # 用户程序
 ```
 
 ## 参考
 
-参考了rCore-Tutorial-v3的实现，在此基础上做了一些修改。
+本项目参考了 [rCore-Tutorial-v3](https://github.com/rcore-os/rCore-Tutorial-v3) 的教程和设计思路。
 
 ## 协议
 
-BSD 2-Clause
+BSD 2-Clause License
