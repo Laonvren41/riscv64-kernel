@@ -8,25 +8,15 @@ license = "BSD-2-Clause"
 
 [dependencies]
 # Core dependencies
-buddy_system_allocator = "0.4"
+buddy_system_allocator = "0.9"
 spin = "0.9"
 lazy_static = { version = "1.4", features = ["spin_no_std"] }
 bitflags = "2.4"
 log = "0.4"
 
 # RISC-V dependencies
-riscv = { git = "https://github.com/rcore-os/riscv", features = ["sv39"] }
-riscv-paging = "0.1"
+riscv = { version = "0.11", features = ["s-mode"] }
 sbi-rt = { version = "0.0.3", features = ["legacy"] }
-
-# File system
-fatfs = { version = "0.4", optional = true }
-embedded-sdmmc = { version = "0.4", optional = true }
-
-[features]
-default = []
-fs_fat32 = ["fatfs", "embedded-sdmmc"]
-board_vf2 = []
 
 [profile.release]
 opt-level = "s"

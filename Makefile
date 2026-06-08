@@ -1,75 +1,24 @@
 # RISC-V 64-bit OS Kernel Makefile
-# For National University Computer System Capability Contest
 
-# Toolchain configuration
-TARGET         := riscv64gc-unknown-none-elf
-MODE           := release
-KERNEL_NAME    := kernel
-KERNEL_ELF     := target/$(TARGET)/$(MODE)/$(KERNEL_NAME)
-KERNEL_BIN     := $(KERNEL_ELF).bin
-DISASM         ?= -x
+TARGET    := riscv64gc-unknown-none-elf
+MODE      := release
+KERNEL_ELF := target/$(TARGET)/$(MODE)/riscv64-kernel
 
-# User program configuration
-USER_DIR       := user
-USER_TARGET    := riscv64gc-unknown-none-elf
-USER_BUILD     := $(USER_DIR)/target/$(USER_TARGET)/release
+QEMU      := /c/Program\ Files/qemu/qemu-system-riscv64
+QEMU_FLAGS := -machine virt -nographic -kernel $(KERNEL_ELF)
 
-# QEMU configuration
-QEMU           := qemu-system-riscv64
-QEMU_FLAGS     := -machine virt \
-                  -nographic \
-                  -bios ../bootloader/rustsbi-qemu.bin \
-                  -kernel $(KERNEL_BIN)
+.PHONY: all build run clean
 
-# Board configuration
-BOARD          ?:= qemu
-SBI            ?:= rustsbi
-
-# Build targets
-.PHONY: all build run debug clean user apps
-
-all: kernel
-
-kernel: $(KERNEL_BIN)
-
-$(KERNEL_BIN): $(KERNEL_ELF)
-	@rust-objcopy --strip-all -O binary $< $@
-
-$(KERNEL_ELF): src/main.rs
-	@echo "Building kernel for $(TARGET)..."
-	cargo build --target $(TARGET) --$(MODE)
+all: build
 
 build:
-	@echo "Building kernel..."
 	cargo build --target $(TARGET) --$(MODE)
 
-user:
-	@echo "Building user programs..."
-	cd $(USER_DIR) && cargo build --target $(USER_TARGET) --release
-
-run: $(KERNEL_BIN)
-	@echo "Running kernel in QEMU..."
+run: build
 	$(QEMU) $(QEMU_FLAGS)
 
-debug: $(KERNEL_BIN)
-	@echo "Running kernel in QEMU with debug..."
+debug: build
 	$(QEMU) $(QEMU_FLAGS) -s -S
 
 clean:
-	@cargo clean
-	@cd $(USER_DIR) && cargo clean
-
-test:
-	@echo "Running kernel tests..."
-	cargo test --target $(TARGET) --$(MODE)
-
-fmt:
-	@cargo fmt
-
-check:
-	@cargo check --target $(TARGET)
-
-clippy:
-	@cargo clippy --target $(TARGET) -- -D warnings
-
-.PHONY: all build run debug clean test fmt check clippy kernel user
+	cargo clean

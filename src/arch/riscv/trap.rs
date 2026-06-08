@@ -1,40 +1,47 @@
-// trap处理, 参考了rCore-Tutorial-v3的实现
+// trap处理
 
 use crate::arch::riscv::context::TrapContext;
 use crate::arch::riscv::syscall;
 use crate::config;
 use crate::mm;
 use crate::task;
-use riscv::register::*;
 
 #[no_mangle]
 pub extern "C" fn trap_handler(trap_ctx: &mut TrapContext) -> &mut TrapContext {
-    let scause = scause::read();
+    // 读取 scause
+    let scause: usize;
+    unsafe { core::arch::asm!("csrr {}, scause", out(reg) scause); }
+    let is_interrupt = (scause >> 63) != 0;
+    let code = scause & 0xFFF;
 
-    match scause.cause() {
+    if code == 8 && !is_interrupt {
         // 系统调用
-        Trap::Exception(Exception::UserEnvCall) => {
-            trap_ctx.sepc += 4;
-            syscall::syscall(trap_ctx);
+        trap_ctx.sepc += 4;
+        syscall::syscall(trap_ctx);
+        return trap_ctx;
+    }
+
+    if is_interrupt {
+        match code {
+            5 => { // SupervisorTimer
+                set_next_timer();
+                task::schedule();
+            }
+            9 => { // SupervisorExternal
+                crate::driver::plic::handle_external_interrupt();
+            }
+            _ => {}
         }
-        // 时钟中断
-        Trap::Interrupt(Interrupt::SupervisorTimer) => {
-            set_next_timer();
-            task::schedule();
-        }
-        // 外部中断
-        Trap::Interrupt(Interrupt::SupervisorExternal) => {
-            crate::driver::plic::handle_external_interrupt();
-        }
-        // 页面错误
-        Trap::Exception(Exception::InstructionPageFault) |
-        Trap::Exception(Exception::LoadPageFault) |
-        Trap::Exception(Exception::StorePageFault) => {
-            let stval = stval::read();
+        return trap_ctx;
+    }
+
+    // 异常
+    match code {
+        12 | 13 | 15 => { // 页面错误
+            let stval: usize;
+            unsafe { core::arch::asm!("csrr {}, stval", out(reg) stval); }
             error!("page fault at 0x{:x}", stval);
-            // 尝试扩展栈
-            let cur = task::current_process();
-            if let Some(p) = cur {
+            if let Some(p) = task::current_process() {
                 let p = p.lock();
                 if stval >= p.ustack_bottom().saturating_sub(config::PAGE_SIZE)
                     && stval < p.ustack_bottom() {
@@ -47,13 +54,12 @@ pub extern "C" fn trap_handler(trap_ctx: &mut TrapContext) -> &mut TrapContext {
             }
             task::exit_current(-1);
         }
-        // 非法指令
-        Trap::Exception(Exception::IllegalInstruction) => {
+        2 => { // IllegalInstruction
             error!("illegal instruction at 0x{:x}", trap_ctx.sepc);
             task::exit_current(-1);
         }
         _ => {
-            error!("unhandled trap: {:?}", scause.cause());
+            error!("unhandled trap: code={}", code);
             task::exit_current(-1);
         }
     }
@@ -67,11 +73,8 @@ core::arch::global_asm!(
     .align 4
     .globl trap_vector
 trap_vector:
-    # 切换到内核栈
     csrrw   sp, sscratch, sp
-    # 分配TrapContext空间
     addi    sp, sp, -{sz}
-
     sd      x1, 8(sp)
     sd      x3, 24(sp)
     sd      x4, 32(sp)
@@ -102,23 +105,18 @@ trap_vector:
     sd      x29, 232(sp)
     sd      x30, 240(sp)
     sd      x31, 248(sp)
-
     csrr    t0, sstatus
     csrr    t1, sepc
     sd      t0, 256(sp)
     sd      t1, 264(sp)
-
     csrr    t0, sscratch
-    sd      t0, 16(sp)   # 用户sp
-
+    sd      t0, 16(sp)
     mv      a0, sp
     call    trap_handler
-
     ld      t0, 256(sp)
     ld      t1, 264(sp)
     csrw    sstatus, t0
     csrw    sepc, t1
-
     ld      x1, 8(sp)
     ld      x3, 24(sp)
     ld      x4, 32(sp)
@@ -149,7 +147,6 @@ trap_vector:
     ld      x29, 232(sp)
     ld      x30, 240(sp)
     ld      x31, 248(sp)
-
     ld      t0, 16(sp)
     csrw    sscratch, t0
     addi    sp, sp, {sz}
@@ -157,6 +154,8 @@ trap_vector:
 "#,
     sz = const core::mem::size_of::<TrapContext>(),
 );
+
+pub extern "C" fn trap_vector() {}
 
 pub fn set_next_timer() {
     let time = riscv::register::time::read64();

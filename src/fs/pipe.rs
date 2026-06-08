@@ -1,9 +1,10 @@
-// 管道, 用环形缓冲区实现
+// 管道
 
 use crate::fs::vfs::{Inode, InodeType, OpenFlags};
 use crate::fs::FileHandle;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use alloc::vec;
 use spin::Mutex;
 
 const BUF_SIZE: usize = 4096;
@@ -40,10 +41,12 @@ impl Inode for PipeReadEnd {
     fn read_at(&self, _o: usize, buf: *mut u8, count: usize) -> usize {
         let mut b = self.buf.lock();
         let n = count.min(b.available());
+        let mut rpos = b.rpos;
         for i in 0..n {
-            unsafe { *buf.add(i) = b.data[b.rpos]; }
-            b.rpos = (b.rpos + 1) % BUF_SIZE;
+            unsafe { *buf.add(i) = b.data[rpos]; }
+            rpos = (rpos + 1) % BUF_SIZE;
         }
+        b.rpos = rpos;
         n
     }
     fn write_at(&self, _o: usize, _b: *const u8, _c: usize) -> usize { 0 }
@@ -62,10 +65,12 @@ impl Inode for PipeWriteEnd {
     fn write_at(&self, _o: usize, buf: *const u8, count: usize) -> usize {
         let mut b = self.buf.lock();
         let n = count.min(b.free());
+        let mut wpos = b.wpos;
         for i in 0..n {
-            unsafe { b.data[b.wpos] = *buf.add(i); }
-            b.wpos = (b.wpos + 1) % BUF_SIZE;
+            unsafe { b.data[wpos] = *buf.add(i); }
+            wpos = (wpos + 1) % BUF_SIZE;
         }
+        b.wpos = wpos;
         n
     }
     fn read_at(&self, _o: usize, _b: *mut u8, _c: usize) -> usize { 0 }

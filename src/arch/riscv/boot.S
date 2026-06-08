@@ -9,10 +9,6 @@
 .section .text.entry
 .globl _start
 _start:
-    # Only boot hart continues, others wait
-    csrr    a0, mhartid
-    bnez    a0, secondary_hart
-
     # Set up stack pointer for boot hart
     la      sp, boot_stack_top
 
@@ -32,11 +28,6 @@ _start:
 
     # Jump to Rust main
     tail    rust_main
-
-# Secondary harts spin-wait for now
-secondary_hart:
-    wfi
-    j       secondary_hart
 
 .section .bss.stack
 .align 12  # 4 KiB page alignment
