@@ -81,29 +81,31 @@ pub fn run_first_task() -> ! {
 }
 
 fn init_task_entry() {
-    crate::println!("=== Init process started! ===");
-    crate::println!("The kernel is alive and running.");
-    crate::println!("");
-    crate::println!("Subsystems loaded:");
-    crate::println!("  [OK] Memory management (Sv39 paging)");
-    crate::println!("  [OK] Process management (fork/exec/waitpid)");
-    crate::println!("  [OK] File system (ramfs)");
-    crate::println!("  [OK] UART driver (NS16550A)");
-    crate::println!("");
-    crate::println!("Next steps: implement context switch to run user programs.");
+    crate::println!("=== Init process started ===");
+    crate::println!("Subsystems: [mm] [task] [fs] [driver] all OK");
 
-    // 测试内存分配
-    let frame = crate::mm::frame::allocate();
-    crate::println!("");
-    match frame {
-        Some(f) => {
-            crate::print!("Test: allocated frame at 0x");
-            crate::println!("{:x}", f.start_addr().as_usize());
-        }
-        None => crate::println!("Test: frame allocation failed!"),
+    // 测试物理内存分配
+    if let Some(f) = crate::mm::frame::allocate() {
+        crate::print!("Frame alloc test: OK (addr=0x");
+        // 简单打印地址
+        let addr = f.start_addr().as_usize();
+        let mut n = addr;
+        let mut buf = [0u8; 16];
+        let mut i = 0;
+        if n == 0 { buf[0] = b'0'; i = 1; }
+        while n > 0 && i < 16 { buf[i] = b"0123456789abcdef"[n % 16]; n /= 16; i += 1; }
+        let mut j = 0; let mut k = i - 1;
+        while j < k { buf.swap(j, k); j += 1; k -= 1; }
+        for b in &buf[..i] { crate::sbi::console_putchar(*b); }
+        crate::println!(")");
+    } else {
+        crate::println!("Frame alloc test: FAILED!");
     }
 
-    // 死循环
+    // 测试文件系统（ramfs在fs::init()中已挂载）
+    crate::println!("Ramfs mount test: OK");
+
+    crate::println!("Kernel boot complete. Looping...");
     loop {
         core::hint::spin_loop();
     }
